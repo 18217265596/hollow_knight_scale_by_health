@@ -42,6 +42,8 @@ internal static class Isolate
 
         var marker = new TypeDefinition("GodhomeMaskScale", "IsolatedBuild",
             TypeAttributes.NotPublic | TypeAttributes.Abstract | TypeAttributes.Sealed, module.TypeSystem.Object);
+        marker.Fields.Add(new FieldDefinition("MultiplierFile", FieldAttributes.Public | FieldAttributes.Static | FieldAttributes.Literal | FieldAttributes.HasDefault,
+            module.TypeSystem.String) { Constant = Path.Combine(saves, "Multipliers.txt") });
         var wrappers = new Dictionary<string, MethodDefinition>();
         foreach (var method in module.GetTypes().SelectMany(t => t.Methods).Where(m => m.HasBody))
         {

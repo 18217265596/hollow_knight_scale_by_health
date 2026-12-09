@@ -7,12 +7,13 @@ using System.Security.Cryptography;
 using System.Threading;
 using Mono.Cecil;
 using Mono.Cecil.Cil;
+using GodhomeMaskScale;
 
 internal sealed class GodhomeInstallation
 {
     private const string GameVersion = "1.5.78.11833";
     private const string UnityVersion = "2020.2.2.426360";
-    private const string LauncherVersion = "1.0.5-portable.1";
+    private const string LauncherVersion = "1.1.0";
     private const string Exe = "hollow_knight.exe";
     private const string Managed = @"hollow_knight_Data\Managed";
     private const string ApiUrl = "https://github.com/hk-modding/api/releases/download/1.5.78.11833-77/moddingapi.v77.windows.zip";
@@ -43,6 +44,7 @@ internal sealed class GodhomeInstallation
     }
 
     internal string SavedGameFolder { get { return savedGame ?? ""; } }
+    internal string MultiplierFile { get { return Path.Combine(data, "Saves", MultiplierProfile.FileName); } }
 
     internal bool HasPreparedFolder(string folder)
     {
@@ -164,7 +166,9 @@ internal sealed class GodhomeInstallation
         if (!File.Exists(assembly)) return false;
         using (var module = ModuleDefinition.ReadModule(assembly, new ReaderParameters { InMemory = true }))
         {
-            if (module.GetType("GodhomeMaskScale.IsolatedBuild") == null) return false;
+            var marker = module.GetType("GodhomeMaskScale.IsolatedBuild");
+            if (marker == null || !marker.Fields.Any(f => f.Name == "MultiplierFile" && (string)f.Constant == Path.Combine(saves, MultiplierProfile.FileName)))
+                return false;
             var desktop = module.GetType("DesktopPlatform");
             var awake = desktop.Methods.Single(m => m.Name == "Awake");
             var online = desktop.Methods.Single(m => m.Name == "CreateOnlineSubsystem");

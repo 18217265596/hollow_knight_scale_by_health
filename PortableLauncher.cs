@@ -5,6 +5,7 @@ using System.IO;
 using System.Reflection;
 using System.Threading.Tasks;
 using System.Windows.Forms;
+using GodhomeMaskScale;
 
 internal static class PortableLauncher
 {
@@ -71,6 +72,7 @@ internal sealed class LauncherWindow : Form
     private readonly Button play;
     private readonly Label status;
     private readonly ProgressBar progress;
+    private readonly Button multipliers;
 
     internal LauncherWindow(GodhomeInstallation installation)
     {
@@ -94,15 +96,22 @@ internal sealed class LauncherWindow : Form
             Anchor = AnchorStyles.Top | AnchorStyles.Right, BackColor = Color.FromArgb(56, 62, 81), FlatStyle = FlatStyle.Flat };
         play = new Button { Text = "安装并启动神居", Location = new Point(32, 170), Size = new Size(168, 43),
             BackColor = Color.FromArgb(229, 194, 123), ForeColor = Color.FromArgb(36, 29, 26), FlatStyle = FlatStyle.Flat };
+        multipliers = new Button { Text = "倍率设置…", Location = new Point(216, 170), Size = new Size(138, 43),
+            BackColor = Color.FromArgb(56, 62, 81), FlatStyle = FlatStyle.Flat };
         status = new Label { Text = "支持游戏版本 1.5.78.11833（Windows）", Location = new Point(32, 226),
             Size = new Size(597, 48), Anchor = AnchorStyles.Left | AnchorStyles.Right | AnchorStyles.Top };
-        progress = new ProgressBar { Style = ProgressBarStyle.Marquee, Location = new Point(219, 185),
-            Size = new Size(408, 12), Anchor = AnchorStyles.Left | AnchorStyles.Top | AnchorStyles.Right, Visible = false };
+        progress = new ProgressBar { Style = ProgressBarStyle.Marquee, Location = new Point(373, 185),
+            Size = new Size(254, 12), Anchor = AnchorStyles.Left | AnchorStyles.Top | AnchorStyles.Right, Visible = false };
         choose.Click += ChooseFolder;
         play.Click += PrepareAndLaunch;
+        multipliers.Click += (_, __) =>
+        {
+            try { using (var editor = new MultiplierEditor(installation.MultiplierFile)) editor.ShowDialog(this); }
+            catch (Exception error) { MessageBox.Show(this, error.Message, Text, MessageBoxButtons.OK, MessageBoxIcon.Warning); }
+        };
         FormClosing += (_, e) => { if (UseWaitCursor) e.Cancel = true; };
         gameFolder.TextChanged += (_, __) => UpdatePlayLabel();
-        Controls.AddRange(new Control[] { title, description, gameFolder, choose, play, status, progress });
+        Controls.AddRange(new Control[] { title, description, gameFolder, choose, play, multipliers, status, progress });
         AcceptButton = play;
         UpdatePlayLabel();
     }
@@ -124,7 +133,7 @@ internal sealed class LauncherWindow : Form
 
     private async void PrepareAndLaunch(object sender, EventArgs e)
     {
-        play.Enabled = choose.Enabled = gameFolder.Enabled = false;
+        play.Enabled = choose.Enabled = gameFolder.Enabled = multipliers.Enabled = false;
         progress.Visible = true;
         UseWaitCursor = true;
         var selection = gameFolder.Text;
@@ -143,8 +152,78 @@ internal sealed class LauncherWindow : Form
         {
             progress.Visible = false;
             UseWaitCursor = false;
-            choose.Enabled = gameFolder.Enabled = true;
+            choose.Enabled = gameFolder.Enabled = multipliers.Enabled = true;
             UpdatePlayLabel();
         }
+    }
+}
+
+internal sealed class MultiplierEditor : Form
+{
+    private static readonly string[] Labels = { "体型与战斗", "移动与冲刺", "跳跃高度" };
+    private readonly DataGridView grid;
+    private readonly string path;
+
+    internal MultiplierEditor(string path)
+    {
+        this.path = path;
+        Text = "神居倍率设置";
+        StartPosition = FormStartPosition.CenterParent;
+        ClientSize = new Size(600, 463);
+        MinimumSize = new Size(535, 500);
+        Font = new Font("Microsoft YaHei UI", 10f);
+        var help = new Label { Text = "输入整数百分比，100 为原版。保存后下次进入神居时生效。", AutoSize = true, Location = new Point(24, 23) };
+        grid = new DataGridView
+        {
+            Location = new Point(24, 63), Size = new Size(552, 327),
+            Anchor = AnchorStyles.Left | AnchorStyles.Top | AnchorStyles.Right | AnchorStyles.Bottom,
+            AllowUserToAddRows = false, AllowUserToDeleteRows = false, AllowUserToResizeRows = false,
+            RowHeadersVisible = false, AutoSizeColumnsMode = DataGridViewAutoSizeColumnsMode.Fill,
+            BackgroundColor = Color.White, SelectionMode = DataGridViewSelectionMode.CellSelect
+        };
+        grid.RowTemplate.Height = 30;
+        grid.Columns.Add("Masks", "当前白血");
+        grid.Columns[0].ReadOnly = true;
+        grid.Columns[0].DefaultCellStyle.BackColor = Color.FromArgb(235, 238, 246);
+        foreach (var label in Labels) grid.Columns.Add(label, label + " (%)");
+        Fill(MultiplierProfile.Load(path));
+        var restore = new Button { Text = "恢复默认", Location = new Point(24, 411), Width = 106, Height = 34, Anchor = AnchorStyles.Bottom | AnchorStyles.Left };
+        restore.Click += (_, __) => Fill(new MultiplierProfile());
+        var save = new Button { Text = "保存", Location = new Point(386, 411), Width = 90, Height = 34, Anchor = AnchorStyles.Bottom | AnchorStyles.Right };
+        save.Click += Save;
+        var cancel = new Button { Text = "取消", Location = new Point(486, 411), Width = 90, Height = 34, Anchor = AnchorStyles.Bottom | AnchorStyles.Right, DialogResult = DialogResult.Cancel };
+        Controls.AddRange(new Control[] { help, grid, restore, save, cancel });
+        AcceptButton = save;
+        CancelButton = cancel;
+    }
+
+    private void Fill(MultiplierProfile profile)
+    {
+        grid.Rows.Clear();
+        for (int idx = 0; idx < MultiplierProfile.Tiers; idx++)
+            grid.Rows.Add(idx == 8 ? "9+" : (idx + 1).ToString(), profile.Combat[idx], profile.Movement[idx], profile.JumpHeight[idx]);
+    }
+
+    private void Save(object sender, EventArgs e)
+    {
+        grid.EndEdit();
+        var profile = new MultiplierProfile();
+        for (int tier = 0; tier < MultiplierProfile.Tiers; tier++)
+        {
+            for (int category = 0; category < Labels.Length; category++)
+            {
+                var cell = grid.Rows[tier].Cells[category + 1];
+                int value;
+                if (!int.TryParse(Convert.ToString(cell.Value), out value) || !MultiplierProfile.Valid(category, value))
+                {
+                    grid.CurrentCell = cell;
+                    MessageBox.Show(this, Labels[category] + "应输入 1 到 " + MultiplierProfile.Maxima[category] + " 之间的整数。", Text);
+                    return;
+                }
+                profile.Row(category)[tier] = value;
+            }
+        }
+        try { profile.Save(path); DialogResult = DialogResult.OK; }
+        catch (Exception error) { MessageBox.Show(this, error.Message, Text, MessageBoxButtons.OK, MessageBoxIcon.Warning); }
     }
 }

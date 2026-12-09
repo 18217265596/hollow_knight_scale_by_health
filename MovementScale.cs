@@ -17,17 +17,8 @@ namespace GodhomeMaskScale
         private float originalGravity;
         private float ascentGravity;
 
-        private static int MovementTier
-        {
-            get
-            {
-                var data = PlayerData.instance;
-                return data != null && data.bossRushMode ? Mathf.Clamp(data.health - 5, 0, 4) : 0;
-            }
-        }
-
-        internal static float Factor { get { return 1f + .1f * MovementTier; } }
-        private static float JumpFactor { get { return 1f + .2f * MovementTier; } }
+        internal static float Factor { get { return MaskScaleMod.GetFactor(1); } }
+        private static float JumpFactor { get { return MaskScaleMod.GetFactor(2); } }
 
         internal MovementScale()
         {
@@ -275,7 +266,7 @@ namespace GodhomeMaskScale
             float nativeTrailWidth = trail.localScale.x;
             data.health = 6;
             trailScale.Capture();
-            RequireRatio("crystal dash trail", trail.localScale.x, nativeTrailWidth * 2f);
+            RequireRatio("crystal dash trail", trail.localScale.x, nativeTrailWidth * MaskScaleMod.Factor);
             trailScale.Restore();
 
             float baseline = 0f;

@@ -6,7 +6,7 @@ using UnityEngine;
 
 namespace GodhomeMaskScale
 {
-    public sealed class MaskScaleMod : Mod
+    public sealed partial class MaskScaleMod : Mod
     {
         private const int Slot = 1;
         private const int StartingMasks = 5;
@@ -14,9 +14,9 @@ namespace GodhomeMaskScale
         private const string FifthPantheonBench = "RestBench (1)";
         private const int BenchRespawnType = 1;
         private const string FifthPantheonKey = "bossDoorStateTier5";
-        private static readonly float[] Tiers = { .06f, .12f, .25f, .5f, 1f, 2f, 4f, 8f, 16f };
-        private static bool throwawayTest;
-        private bool openingSession = true;
+        private static MultiplierProfile profile = new MultiplierProfile();
+        private static bool throwawayTest = false;
+        private bool openingSession;
         private bool initialCheckpoint;
         private HeroController currentHero;
         private tk2dSprite knightSprite;
@@ -44,20 +44,28 @@ namespace GodhomeMaskScale
         };
 
         public MaskScaleMod() : base("Godhome Mask Scale") { }
-        public override string GetVersion() { return "1.0.5"; }
+        public override string GetVersion() { return "1.1.0"; }
 
         public override void Initialize()
         {
-            // The launcher patches the private copy before Unity loads it.
-            if (typeof(GameManager).Assembly.GetType("GodhomeMaskScale.IsolatedBuild") == null)
-                return;
-
+#if PORTABLE
+            var marker = typeof(GameManager).Assembly.GetType("GodhomeMaskScale.IsolatedBuild");
+            if (marker == null) return;
+            var settings = marker.GetField("MultiplierFile", BindingFlags.Public | BindingFlags.Static);
+            if (settings != null)
+            {
+                try { profile = MultiplierProfile.Load((string)settings.GetRawConstantValue()); }
+                catch (System.IO.IOException error) { LogWarn("Could not read multiplier settings: " + error.Message); }
+                catch (UnauthorizedAccessException error) { LogWarn("Could not read multiplier settings: " + error.Message); }
+            }
+            openingSession = true;
             throwawayTest = Array.IndexOf(Environment.GetCommandLineArgs(), "-maskScaleSmoke") >= 0;
+            ModHooks.AfterSavegameLoadHook += OnSaveLoaded;
+#endif
+            On.PlayerData.AddGGPlayerDataOverrides += ConfigureNewGame;
             new MovementScale();
             ModHooks.HeroUpdateHook += OnHeroUpdate;
             ModHooks.ObjectPoolSpawnHook += OnPoolSpawn;
-            ModHooks.AfterSavegameLoadHook += OnSaveLoaded;
-            On.PlayerData.AddGGPlayerDataOverrides += ConfigureNewGame;
             On.PlayerData.MaxHealth += RestoreHealth;
             On.BossSequenceController.SetupNewSequence += StartPantheon;
             On.GameManager.FinishedEnteringScene += FinishPantheonEntry;
@@ -69,17 +77,26 @@ namespace GodhomeMaskScale
             On.ExtraDamageable.GetDamageOfType += ScaleExtraDamage;
             On.HeroBox.CheckForDamage += RouteDamage;
             On.HutongGames.PlayMaker.FsmState.OnEnter += RestoreAtBench;
+#if PORTABLE
             GameManager.instance.StartCoroutine(StartPractice());
             Log("Independent Godhome session armed.");
+#else
+            Log("Godseeker mode scaling and Modding API settings menu ready.");
+#endif
         }
 
         internal static float Factor
         {
             get
             {
-                var data = PlayerData.instance;
-                return data == null || !data.bossRushMode ? 1f : Tiers[Mathf.Clamp(data.health, 1, 9) - 1];
+                return GetFactor(0);
             }
+        }
+
+        internal static float GetFactor(int category)
+        {
+            var data = PlayerData.instance;
+            return data == null || !data.bossRushMode ? 1f : (float)(profile.Row(category)[Mathf.Clamp(data.health, 1, MultiplierProfile.Tiers) - 1] / 100.0);
         }
 
         private System.Collections.IEnumerator StartPractice()
@@ -110,6 +127,7 @@ namespace GodhomeMaskScale
         private void ConfigureNewGame(On.PlayerData.orig_AddGGPlayerDataOverrides orig, PlayerData data)
         {
             orig(data);
+            openingSession = true;
             StartAtFifthPantheonBench(data);
         }
 
@@ -213,7 +231,10 @@ namespace GodhomeMaskScale
             var hero = HeroController.instance;
             var data = PlayerData.instance;
             if (!hero || data == null || !data.bossRushMode)
+            {
+                if (hero && currentHero == hero) ApplyKnightScale();
                 return;
+            }
 
             if (currentHero != hero)
             {
@@ -457,10 +478,14 @@ namespace GodhomeMaskScale
                 data.health = health;
                 data.healthBlue = 3;
                 ApplyKnightScale();
-                if (Factor != Tiers[health - 1] || hurtbox.size != hurtboxSize * Factor ||
+                if (!Mathf.Approximately(Factor, profile.Combat[health - 1] / 100f) || hurtbox.size != hurtboxSize * Factor ||
                     body.size != movementSize || body.offset != movementOffset || hero.transform.localScale != movementScale ||
                     knightSprite.scale != nativeSpriteScale || fixedTrigger.size != hurtboxSize)
-                    throw new InvalidOperationException("Tier " + health + " changed the terrain collision or combat scaling failed.");
+                    throw new InvalidOperationException("Tier " + health + " changed the terrain collision or combat scaling failed. " +
+                        "Factor=" + Factor + " expected=" + profile.Combat[health - 1] + "%; hurtbox=" + hurtbox.size +
+                        " expected=" + hurtboxSize * Factor + "; body=" + (body.size == movementSize && body.offset == movementOffset) +
+                        "; root scale=" + (hero.transform.localScale == movementScale) + "; sprite scale=" + (knightSprite.scale == nativeSpriteScale) +
+                        "; hazard trigger=" + (fixedTrigger.size == hurtboxSize));
                 CheckMeshFooting();
 
                 screamScale.Capture();
@@ -486,7 +511,7 @@ namespace GodhomeMaskScale
                 if (!effect) throw new InvalidOperationException("Missing combat scale on " + name);
                 var scaled = spawned.transform.localScale;
                 effect.Restore();
-                if (scaled != Planar(spawned.transform.localScale, 2f))
+                if (scaled != Planar(spawned.transform.localScale, Factor))
                     throw new InvalidOperationException("Pooled object scale did not update for " + name);
                 ObjectPool.Recycle(spawned);
             }
