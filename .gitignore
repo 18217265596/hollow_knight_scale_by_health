@@ -1,0 +1,6 @@
+Build/
+Saves/
+Logs/
+GameFolder.txt
+GameFolder.txt.new
+*.user
